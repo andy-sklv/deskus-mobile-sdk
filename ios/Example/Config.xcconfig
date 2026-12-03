@@ -1,0 +1,10 @@
+// Настройки примера. Свои значения — в Local.xcconfig рядом (он не в git):
+//   DESKUS_APP_KEY = dma_…
+//   DESKUS_HOST = https:/$()/app.deskus.ru
+//   DESKUS_DEMO_TOKEN = <токен пользователя, подписанный ключом приложения>
+// «//» в xcconfig — начало комментария, поэтому в адресе — «:/$()/».
+DESKUS_APP_KEY = dma_xxxxxxxx
+DESKUS_HOST = https:/$()/app.deskus.ru
+DESKUS_DEMO_TOKEN =
+
+#include? "Local.xcconfig"

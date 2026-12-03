@@ -1,0 +1,23 @@
+name: deskus_messenger
+description: Чат поддержки Дескуса в приложении на Flutter — обёртка над SDK для iOS и Android.
+version: 1.0.0
+homepage: https://github.com/andy-sklv/deskus-mobile-sdk
+repository: https://github.com/andy-sklv/deskus-mobile-sdk/tree/main/flutter/deskus_messenger
+publish_to: none
+
+environment:
+  sdk: ">=3.12.0 <4.0.0"
+  flutter: ">=3.44.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: ru.deskus.messenger.flutter
+        pluginClass: DeskusMessengerPlugin
+      ios:
+        pluginClass: DeskusMessengerPlugin

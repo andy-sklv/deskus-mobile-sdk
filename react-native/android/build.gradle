@@ -1,0 +1,42 @@
+// Модуль React Native: обёртка + исходники SDK для Android (android/sdk, кладёт scripts/sync-sdk.mjs).
+buildscript {
+    ext.safeExtGet = { prop, fallback -> rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback }
+}
+
+apply plugin: "com.android.library"
+apply plugin: "org.jetbrains.kotlin.android"
+
+android {
+    // Пространство имён SDK: исходники SDK ссылаются на его BuildConfig и R.
+    namespace "ru.deskus.messenger"
+    compileSdk safeExtGet("compileSdkVersion", 36)
+
+    defaultConfig {
+        minSdk safeExtGet("minSdkVersion", 24)
+        buildConfigField "String", "SDK_VERSION", "\"1.0.0\""
+    }
+    buildFeatures { buildConfig true }
+    sourceSets {
+        main {
+            java.srcDirs += ["sdk/java"]
+            res.srcDirs += ["sdk/res"]
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+dependencies {
+    implementation "com.facebook.react:react-android"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2"
+    implementation "androidx.core:core-ktx:1.16.0"
+    implementation "androidx.webkit:webkit:1.14.0"
+}

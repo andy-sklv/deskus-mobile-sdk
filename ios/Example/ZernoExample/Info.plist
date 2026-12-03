@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>DeskusAppKey</key>
+	<string>$(DESKUS_APP_KEY)</string>
+	<key>DeskusHost</key>
+	<string>$(DESKUS_HOST)</string>
+	<key>DeskusDemoToken</key>
+	<string>$(DESKUS_DEMO_TOKEN)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Чтобы отправить фото в чат поддержки.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Чтобы прикрепить картинку к сообщению в поддержку.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Чтобы позвонить в поддержку из чата.</string>
+</dict>
+</plist>

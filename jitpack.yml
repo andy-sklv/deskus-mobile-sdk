@@ -1,0 +1,5 @@
+# JitPack собирает библиотеку Android по тегу: com.github.andy-sklv:deskus-mobile-sdk:<тег>
+jdk:
+  - openjdk17
+install:
+  - cd android && ./gradlew :deskus-messenger:publishReleasePublicationToMavenLocal
