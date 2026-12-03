@@ -2,7 +2,7 @@
   <a href="https://deskus.ru">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-      <img src="assets/logo.svg" alt="Дескус" height="56">
+      <img src="assets/logo.svg" alt="Дескус" height="44">
     </picture>
   </a>
 </p>
