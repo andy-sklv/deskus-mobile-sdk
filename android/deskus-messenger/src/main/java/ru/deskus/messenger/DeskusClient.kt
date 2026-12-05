@@ -23,13 +23,23 @@ sealed class DeskusException(message: String) : Exception(message) {
     class TokenRejected(val reason: String) : DeskusException("Deskus: токен пользователя не подошёл ($reason)")
     class SessionExpired : DeskusException("Deskus: сессия истекла — войдите снова")
     class RateLimited : DeskusException("Deskus: слишком много запросов, повторите позже")
-    class Server(val status: Int, message: String) : DeskusException("Deskus: ошибка сервера $status: $message")
+    /**
+     * Сервер отказал. [code] — машинный код ответа, если есть: conversation_closed
+     * (разговор закрыт — пишите в новый), consent_required (нужно согласие),
+     * invalid_contacts, file_too_large, file_type…; [text] — текст для человека.
+     */
+    class Server @JvmOverloads constructor(val status: Int, message: String, val code: String? = null, val text: String? = null) :
+        DeskusException("Deskus: ошибка сервера $status: $message")
     class Network(message: String) : DeskusException("Deskus: нет связи с сервером ($message)")
 }
 
+/** Файл для отправки формой (multipart/form-data). */
+internal class UploadFile(val name: String, val mime: String, val bytes: ByteArray)
+
 /**
- * Сеть SDK: вход, сессия, токен пушей, непрочитанное. Все запросы — к одному
- * серверу Дескуса, без сторонних библиотек.
+ * Сеть SDK: вход, сессия, токен пушей, непрочитанное и публичное API виджета
+ * приложения (с сессией SDK в Authorization). Все запросы — к одному серверу
+ * Дескуса, через HttpURLConnection.
  */
 internal class DeskusClient(
     private val context: Context,
@@ -81,6 +91,7 @@ internal class DeskusClient(
     suspend fun logout() {
         if (storage.session != null) runCatching { send("POST", "/api/mobile/v1/logout", JSONObject(), authorized = true, retry = false) }
         storage.clearSession()
+        storage.clearWindowMemory()
         userToken = null
     }
 
@@ -88,11 +99,16 @@ internal class DeskusClient(
 
     /**
      * Адрес и заголовок, с которыми WebView открывает окно чата: сервер ставит куку
-     * и ведёт на виджет. `ticket` — номер обращения из пуша: сразу этот разговор.
+     * и ведёт на виджет. `ticket` — номер обращения из пуша: сразу этот разговор;
+     * `view` = "call" — сразу экран звонка (если звонки у виджета включены).
      */
-    suspend fun messengerRequest(ticket: String? = null): Pair<String, Map<String, String>> {
+    suspend fun messengerRequest(ticket: String? = null, view: String? = null): Pair<String, Map<String, String>> {
         val session = ensureSession()
-        val query = if (ticket.isNullOrBlank()) "" else "?ticket=" + java.net.URLEncoder.encode(ticket, "UTF-8")
+        val params = buildList {
+            if (!ticket.isNullOrBlank()) add("ticket=" + java.net.URLEncoder.encode(ticket, "UTF-8"))
+            if (!view.isNullOrBlank()) add("view=" + java.net.URLEncoder.encode(view, "UTF-8"))
+        }
+        val query = if (params.isEmpty()) "" else "?" + params.joinToString("&")
         return "$host/api/mobile/v1/messenger$query" to mapOf(
             "Authorization" to "Bearer $session",
             "X-Deskus-SDK" to "DeskusMessenger/${BuildConfig.SDK_VERSION} Android",
@@ -114,13 +130,57 @@ internal class DeskusClient(
         return send("GET", "/api/mobile/v1/unread", null, authorized = true).optInt("unread", 0)
     }
 
+    /**
+     * Запрос нативного окна и Deskus.chat: к /api/mobile/v1/… и к публичному API
+     * виджета (/api/widgets/{id}/…) — с сессией SDK. Сессии нет — сначала вход.
+     */
+    suspend fun api(method: String, path: String, body: JSONObject? = null, file: UploadFile? = null, timeoutMs: Int = 30_000): JSONObject {
+        ensureSession()
+        return send(method, path, body, authorized = true, file = file, timeoutMs = timeoutMs)
+    }
+
+    /** Заголовки для картинок и файлов с кабинета (вложения, аватары): та же сессия. */
+    fun mediaHeaders(): Map<String, String> {
+        val headers = HashMap<String, String>()
+        headers["X-Deskus-App-Key"] = appKey
+        headers["X-Deskus-SDK"] = "DeskusMessenger/${BuildConfig.SDK_VERSION} Android"
+        storage.session?.let { headers["Authorization"] = "Bearer $it" }
+        return headers
+    }
+
+    /** Адрес с кабинета: относительный (/api/…) — от [host]. */
+    fun absolute(url: String): String {
+        if (url.startsWith("http://") || url.startsWith("https://")) return url
+        if (url.startsWith("//")) return (if (host.startsWith("https")) "https:" else "http:") + url
+        return host + (if (url.startsWith("/")) url else "/$url")
+    }
+
+    /** Свой ли это адрес (кабинет): только ему отдаём сессию. */
+    fun isOwn(url: String): Boolean {
+        val own = runCatching { URL(host) }.getOrNull() ?: return false
+        val other = runCatching { URL(absolute(url)) }.getOrNull() ?: return false
+        return own.host.equals(other.host, ignoreCase = true) && own.port == other.port
+    }
+
     // ---------- HTTP ----------
 
-    private suspend fun send(method: String, path: String, body: JSONObject?, authorized: Boolean, retry: Boolean = true): JSONObject {
-        val (status, json) = withContext(Dispatchers.IO) { request(method, path, body, authorized) }
+    private suspend fun send(
+        method: String,
+        path: String,
+        body: JSONObject?,
+        authorized: Boolean,
+        retry: Boolean = true,
+        file: UploadFile? = null,
+        timeoutMs: Int = 30_000,
+    ): JSONObject {
+        val (status, json) = withContext(Dispatchers.IO) { request(method, path, body, authorized, file, timeoutMs) }
         if (status in 200..299) return json
-        val code = json.optString("code")
-        val message = json.optString("error").ifEmpty { "HTTP $status" }
+        // /api/mobile/v1 отвечает { error, code }, API виджета — { error: код, message: текст }.
+        val raw = json.optString("code").ifEmpty { json.optString("error") }
+        val text = json.optString("message").takeIf { it.isNotEmpty() }
+        val message = text ?: json.optString("error").ifEmpty { "HTTP $status" }
+        // 401 без понятного кода — сервер не узнал сессию SDK: как истёкшая (войти заново и повторить).
+        val code = if (status == 401 && raw !in setOf("token_rejected", "identity_required", "app_unavailable")) "session_expired" else raw
         when (code) {
             "session_expired" -> {
                 // Сессию забываем, «кто входил» помним: анонимная восстановится сама,
@@ -128,7 +188,7 @@ internal class DeskusClient(
                 storage.session = null
                 if (retry && authorized) {
                     ensureSession()
-                    return send(method, path, body, authorized, retry = false)
+                    return send(method, path, body, authorized, retry = false, file = file, timeoutMs = timeoutMs)
                 }
                 throw DeskusException.SessionExpired()
             }
@@ -136,11 +196,11 @@ internal class DeskusClient(
             "identity_required" -> throw DeskusException.IdentityRequired()
             "token_rejected" -> throw DeskusException.TokenRejected(json.optString("reason"))
             "rate_limited" -> throw DeskusException.RateLimited()
-            else -> throw DeskusException.Server(status, message)
+            else -> throw DeskusException.Server(status, message, code.ifEmpty { null }, text)
         }
     }
 
-    private fun request(method: String, path: String, body: JSONObject?, authorized: Boolean): Pair<Int, JSONObject> {
+    private fun request(method: String, path: String, body: JSONObject?, authorized: Boolean, file: UploadFile?, timeoutMs: Int): Pair<Int, JSONObject> {
         val connection = try {
             URL(host + path).openConnection() as HttpURLConnection
         } catch (error: IOException) {
@@ -149,13 +209,29 @@ internal class DeskusClient(
         try {
             connection.requestMethod = method
             connection.connectTimeout = 15_000
-            connection.readTimeout = 20_000
+            connection.readTimeout = timeoutMs
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("X-Deskus-App-Key", appKey)
             connection.setRequestProperty("X-Deskus-SDK", "DeskusMessenger/${BuildConfig.SDK_VERSION} Android")
             if (authorized) storage.session?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
-            if (body != null) {
+            if (file != null) {
+                val boundary = "DeskusBoundary" + java.util.UUID.randomUUID().toString().replace("-", "")
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                val head = "--$boundary\r\n" +
+                    "Content-Disposition: form-data; name=\"file\"; filename=\"${multipartName(file.name)}\"\r\n" +
+                    "Content-Type: ${file.mime}\r\n\r\n"
+                val tail = "\r\n--$boundary--\r\n"
+                val headBytes = head.toByteArray(Charsets.UTF_8)
+                val tailBytes = tail.toByteArray(Charsets.UTF_8)
+                connection.setFixedLengthStreamingMode(headBytes.size + file.bytes.size + tailBytes.size)
+                connection.outputStream.use {
+                    it.write(headBytes)
+                    it.write(file.bytes)
+                    it.write(tailBytes)
+                }
+            } else if (body != null) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -171,6 +247,9 @@ internal class DeskusClient(
             connection.disconnect()
         }
     }
+
+    /** Имя файла в заголовке формы: без кавычек и переводов строк. */
+    private fun multipartName(name: String) = name.replace(Regex("[\"\\r\\n\\\\]"), "_").take(160).ifEmpty { "file" }
 
     private fun deviceInfo(): JSONObject {
         val appVersion = runCatching {

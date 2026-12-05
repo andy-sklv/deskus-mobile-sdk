@@ -44,6 +44,11 @@ internal class DeskusStorage(context: Context) {
         prefs.edit().remove("session").remove("session_app").remove("session_user").apply()
     }
 
+    /** Контакты и согласие анонимного посетителя из нативного окна — вышел, значит, не его телефон. */
+    fun clearWindowMemory() {
+        prefs.edit().remove("window_lead").remove("window_consent").apply()
+    }
+
     private fun put(key: String, value: String?) {
         prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
     }

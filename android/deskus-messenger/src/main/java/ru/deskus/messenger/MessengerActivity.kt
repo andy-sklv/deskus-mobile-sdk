@@ -126,7 +126,7 @@ class MessengerActivity : Activity() {
         spinner.visibility = View.VISIBLE
         scope.launch {
             try {
-                val (url, headers) = Deskus.client!!.messengerRequest(intent.getStringExtra(EXTRA_TICKET))
+                val (url, headers) = Deskus.client!!.messengerRequest(intent.getStringExtra(EXTRA_TICKET), intent.getStringExtra(EXTRA_VIEW))
                 webView.loadUrl(url, headers)
             } catch (error: Exception) {
                 spinner.visibility = View.GONE
@@ -237,6 +237,8 @@ class MessengerActivity : Activity() {
     companion object {
         /** Номер обращения (`T-1042`): окно откроется сразу на этом разговоре. */
         const val EXTRA_TICKET = "ru.deskus.messenger.TICKET"
+        /** Экран, на котором открыть окно: "call" — звонок (кнопка «Позвонить» нативного окна). */
+        const val EXTRA_VIEW = "ru.deskus.messenger.VIEW"
         private const val FILE_REQUEST = 4207
         private const val BRIDGE_NAME = "DeskusAndroid"
         private const val BRIDGE_SCRIPT = """

@@ -1,6 +1,6 @@
 name: deskus_messenger
 description: Чат поддержки Дескуса в приложении на Flutter — обёртка над SDK для iOS и Android.
-version: 1.0.0
+version: 1.1.0
 homepage: https://github.com/andy-sklv/deskus-mobile-sdk
 repository: https://github.com/andy-sklv/deskus-mobile-sdk/tree/main/flutter/deskus_messenger
 publish_to: none

@@ -17,7 +17,11 @@ public final class DeskusMessengerPlugin: NSObject, FlutterPlugin, FlutterStream
         switch call.method {
         case "configure":
             let host = URL(string: args["host"] as? String ?? "") ?? URL(string: "https://app.deskus.ru")!
-            Deskus.configure(appKey: args["appKey"] as? String ?? "", host: host)
+            let renderer = DeskusRenderer(rawValue: args["renderer"] as? String ?? "") ?? .native
+            Deskus.configure(appKey: args["appKey"] as? String ?? "", host: host, appearance: Self.appearance(args["appearance"]), renderer: renderer)
+            result(nil)
+        case "setAppearance":
+            Deskus.setAppearance(Self.appearance(args["appearance"]))
             result(nil)
         case "login":
             run(result) { try await Deskus.login(userToken: args["userToken"] as? String ?? "") }
@@ -26,7 +30,8 @@ public final class DeskusMessengerPlugin: NSObject, FlutterPlugin, FlutterStream
         case "logout":
             run(result) { await Deskus.logout() }
         case "present":
-            Task { @MainActor in Deskus.present(ticket: args["ticket"] as? String) }
+            let appearance = Self.appearance(args["appearance"])
+            Task { @MainActor in Deskus.present(ticket: args["ticket"] as? String, appearance: appearance) }
             result(nil)
         case "setPushToken":
             if let data = Self.bytes(fromHex: args["token"] as? String ?? "") { Deskus.setDeviceToken(data) }
@@ -50,6 +55,12 @@ public final class DeskusMessengerPlugin: NSObject, FlutterPlugin, FlutterStream
                 result(FlutterError(code: "deskus", message: String(describing: error), details: nil))
             }
         }
+    }
+
+    /// Вид окна из Dart (DeskusAppearance.toMap) — тот же разбор, что у ответа сервера.
+    static func appearance(_ value: Any?) -> DeskusAppearance? {
+        guard let json = value as? [String: Any] else { return nil }
+        return DeskusAppearance(json: json)
     }
 
     /// Токен APNs строкой шестнадцатеричных байтов — как отдают плагины пушей Flutter.

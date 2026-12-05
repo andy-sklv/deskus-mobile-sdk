@@ -4,7 +4,16 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application>
-        <!-- Окно чата: виджет компании на весь экран. -->
+        <!-- Нативное окно чата (по умолчанию): экраны на Compose, тема и цвета — из кабинета и кода. -->
+        <activity
+            android:name="ru.deskus.messenger.NativeMessengerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|fontScale|density|locale|layoutDirection"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Веб-окно: виджет компании на весь экран (Renderer.WEB) и звонок из нативного окна. -->
         <activity
             android:name="ru.deskus.messenger.MessengerActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"

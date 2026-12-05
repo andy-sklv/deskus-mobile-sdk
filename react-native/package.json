@@ -1,6 +1,6 @@
 {
   "name": "@deskus/react-native-messenger",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Чат поддержки Дескуса в приложении на React Native: обёртка над SDK для iOS и Android",
   "main": "src/index.ts",
   "types": "src/index.ts",

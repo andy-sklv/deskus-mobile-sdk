@@ -42,8 +42,13 @@
 
 ### Что получает ваше приложение
 
-- **Окно чата — ваш виджет Дескуса.** То же оформление, приветствие, график работы,
-  статьи базы знаний, вложения и звонок в поддержку. Своих экранов рисовать не нужно.
+- **Родные экраны iPhone и Android.** Главная, разговоры, чат с вложениями и оценкой,
+  статьи базы знаний и контакты. Приветствие, график работы и команда — из вашего
+  виджета Дескуса. Своих экранов рисовать не нужно.
+- **Вид окна под ваше приложение.** «Только чат» или «Чат с разделами», светлая, тёмная
+  или как в системе, свои цвета — в кабинете или прямо в коде, на лету.
+- **Или свой интерфейс.** SDK отдаёт разговоры, сообщения, файлы, «прочитано» и
+  «печатает» без готовых экранов.
 - **Пользователь без отдельного входа.** Вошедшего в приложение узнаёт ваш сервер,
   его переписка общая на всех телефонах и в портале клиента. Без входа можно писать
   анонимно — или только после входа, как решите.
@@ -65,6 +70,8 @@ SDK в бете: он работает, а мы продолжаем его ра
 - [Перед началом](#перед-началом)
 - [Установка](#установка)
 - [Быстрый старт](#быстрый-старт)
+- [Вид окна](#вид-окна)
+- [Свой интерфейс](#свой-интерфейс)
 - [Кто пишет в поддержку](#кто-пишет-в-поддержку)
 - [Уведомления](#уведомления)
 - [Конфиденциальность в App Store и Google Play](#конфиденциальность-в-app-store-и-google-play)
@@ -96,7 +103,7 @@ SDK в бете: он работает, а мы продолжаем его ра
 
 **iOS — Swift Package Manager.** Xcode → File → Add Package Dependencies →
 `https://github.com/andy-sklv/deskus-mobile-sdk`, правило «Up to Next Major Version» от
-`1.0.0`, продукт `DeskusMessenger`.
+`1.1.0`, продукт `DeskusMessenger`.
 
 **Android — через JitPack** [![JitPack](https://jitpack.io/v/andy-sklv/deskus-mobile-sdk.svg)](https://jitpack.io/#andy-sklv/deskus-mobile-sdk)
 
@@ -112,7 +119,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.andy-sklv:deskus-mobile-sdk:1.0.0")
+    implementation("com.github.andy-sklv:deskus-mobile-sdk:1.1.0")
 }
 ```
 
@@ -123,14 +130,14 @@ dependencies:
   deskus_messenger:
     git:
       url: https://github.com/andy-sklv/deskus-mobile-sdk.git
-      ref: 1.0.0
+      ref: 1.1.0
       path: flutter/deskus_messenger
 ```
 
 **React Native**
 
 ```bash
-npm install https://github.com/andy-sklv/deskus-mobile-sdk/releases/download/1.0.0/deskus-react-native-messenger-1.0.0.tgz
+npm install https://github.com/andy-sklv/deskus-mobile-sdk/releases/download/1.1.0/deskus-react-native-messenger-1.1.0.tgz
 cd ios && pod install
 ```
 
@@ -215,6 +222,78 @@ await Deskus.logout();
 
 Адрес кабинета по умолчанию — `https://app.deskus.ru`; другой передаётся в `configure`
 параметром `host`.
+
+## Вид окна
+
+Вид окна настраивается в кабинете: «Настройки → Каналы → Мобильные приложения», вкладка
+«Вид». То же можно задать в коде — заданное в коде главнее кабинета, незаданное
+берётся из кабинета.
+
+| | Значения |
+|---|---|
+| `mode` | `chat` — «Только чат»: сразу разговор, а если их несколько — список, без вкладок; `sections` — «Чат с разделами»: нижние вкладки |
+| `sections` | `home`, `messages`, `help`, `contacts` — какие вкладки и в каком порядке; «Сообщения» есть всегда |
+| `theme` | `system` — как в системе, на лету; `light`; `dark` |
+| `colors` | `primary` — шапка, свои сообщения и кнопки; `background`, `text` — светлая тема; `darkBackground`, `darkText` — тёмная. Формат `#RRGGBB`; не задан — как у виджета |
+
+Поверхности, рамки и пузыри SDK выводит из этих цветов сам, так же как виджет на сайте.
+`setAppearance` перекрашивает открытое окно сразу — например, когда в приложении сменили
+тему. Он заменяет прежний вид из кода целиком; `nil` / `null` — снова как в кабинете.
+
+```swift
+// iOS
+Deskus.configure(appKey: "dma_…", appearance: DeskusAppearance(mode: .chat, theme: .system, colors: .init(primary: "#7A4A2E")))
+Deskus.setAppearance(DeskusAppearance(mode: .chat, theme: .dark, colors: .init(primary: "#7A4A2E")))
+```
+
+```kotlin
+// Android
+Deskus.configure(this, appKey = "dma_…", appearance = DeskusAppearance(mode = DeskusMode.CHAT, theme = DeskusTheme.SYSTEM, colors = DeskusColors(primary = "#7A4A2E")))
+Deskus.setAppearance(DeskusAppearance(mode = DeskusMode.CHAT, theme = DeskusTheme.DARK, colors = DeskusColors(primary = "#7A4A2E")))
+```
+
+```ts
+// React Native
+Deskus.configure({ appKey: "dma_…", appearance: { mode: "chat", theme: "system", colors: { primary: "#7A4A2E" } } });
+Deskus.setAppearance({ mode: "chat", theme: "dark", colors: { primary: "#7A4A2E" } });
+```
+
+```dart
+// Flutter
+await Deskus.configure(appKey: 'dma_…', appearance: const DeskusAppearance(mode: DeskusMode.chat, theme: DeskusTheme.system, colors: DeskusColors(primary: '#7A4A2E')));
+await Deskus.setAppearance(const DeskusAppearance(mode: DeskusMode.chat, theme: DeskusTheme.dark, colors: DeskusColors(primary: '#7A4A2E')));
+```
+
+Голосовой звонок в поддержку (если он включён в виджете) открывается прежним окном
+виджета. Окно виджета целиком, как в версии 1.0, — параметр `renderer: .web` (iOS),
+`Renderer.WEB` (Android), `DeskusRenderer.web` (Flutter) в `configure` или `present`.
+
+## Свой интерфейс
+
+Хотите нарисовать чат сами — возьмите слой данных SDK без готовых экранов: `Deskus.chat`
+на iOS (async) и Android (suspend и Flow). Вход, сессия и пуши остаются за SDK.
+
+| | |
+|---|---|
+| `config()` | вид окна, цвета обеих тем, тексты виджета, команда, график работы |
+| `conversations()`, `thread(sessionId)` | разговоры пользователя и сообщения разговора |
+| `send(text, attachments, sessionId)`, `upload(…)` | отправить сообщение и файл |
+| `markRead`, `typing`, `close`, `rate` | «прочитано», «печатает», завершить разговор, оценка |
+| `knowledgeBase(query)`, `article(id)` | разделы, поиск и статьи базы знаний |
+| `subscribe(sessionId)` / `events(sessionId)` | живые события: новые сообщения, «печатает», реакции, разговор закрыт |
+
+```swift
+let conversations = try await Deskus.chat.conversations()
+let result = try await Deskus.chat.send("Где мой заказ?", sessionId: conversations.first?.id)
+```
+
+```kotlin
+val conversations = Deskus.chat.conversations()
+Deskus.chat.events(sessionId).collect { event -> /* новое сообщение, «печатает»… */ }
+```
+
+Из других платформ — то же через HTTP: адреса, тела и события сокета описаны в
+[docs/http.md](docs/http.md).
 
 ## Кто пишет в поддержку
 

@@ -2,7 +2,7 @@
 # deskus_messenger/Package.swift. Исходники SDK (Sources/deskus_messenger/sdk) кладёт tool/sync-sdk.sh.
 Pod::Spec.new do |s|
   s.name             = "deskus_messenger"
-  s.version          = "1.0.0"
+  s.version          = "1.1.0"
   s.summary          = "Чат поддержки Дескуса в приложении на Flutter"
   s.homepage         = "https://github.com/andy-sklv/deskus-mobile-sdk"
   s.license          = { :type => "MIT", :file => "../LICENSE" }

@@ -8,7 +8,7 @@ import Security
 /// симуляторе, нестандартные права приложения: тогда значения живут в памяти
 /// до конца запуска, а id установки — в UserDefaults, чтобы установка не
 /// превращалась в новую при каждом запуске. Сессию в UserDefaults не кладём.
-final class DeskusStorage {
+final class DeskusStorage: @unchecked Sendable {
     private let service: String
     private let lock = NSLock()
     private var memory: [String: String] = [:]
@@ -52,6 +52,19 @@ final class DeskusStorage {
     var pushToken: String? {
         get { value("push_token") }
         set { set("push_token", newValue) }
+    }
+
+    /// Контакты из формы «Как к вам обратиться?» анонимного пользователя (JSON):
+    /// чтобы не спрашивать их в каждом новом разговоре. Стираются при выходе и смене входа.
+    var lead: String? {
+        get { value("lead") }
+        set { set("lead", newValue) }
+    }
+
+    /// Когда пользователь отметил галочки согласия (JSON: отпечаток текстов и время каждой).
+    var consent: String? {
+        get { value("consent") }
+        set { set("consent", newValue) }
     }
 
     func clearSession() {

@@ -1,10 +1,21 @@
 // Модуль React Native: обёртка + исходники SDK для Android (android/sdk, кладёт scripts/sync-sdk.mjs).
 buildscript {
     ext.safeExtGet = { prop, fallback -> rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback }
+    // Нативное окно чата SDK — на Compose. Компилятор Compose — той же версии, что Kotlin
+    // приложения (у React Native 0.86 — 2.1.20; Expo кладёт её в kotlinVersion корня).
+    def kotlinVersion = rootProject.ext.has("kotlinVersion") ? rootProject.ext.get("kotlinVersion") : "2.1.20"
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath("org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:${kotlinVersion}")
+    }
 }
 
 apply plugin: "com.android.library"
 apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "org.jetbrains.kotlin.plugin.compose"
 
 android {
     // Пространство имён SDK: исходники SDK ссылаются на его BuildConfig и R.
@@ -13,9 +24,14 @@ android {
 
     defaultConfig {
         minSdk safeExtGet("minSdkVersion", 24)
-        buildConfigField "String", "SDK_VERSION", "\"1.0.0\""
+        buildConfigField "String", "SDK_VERSION", "\"1.1.0\""
+        // Правила SDK (окна чата и мосты JavaScript) — в сборку приложения с R8.
+        consumerProguardFiles "sdk/consumer-rules.pro"
     }
-    buildFeatures { buildConfig true }
+    buildFeatures {
+        buildConfig true
+        compose true
+    }
     sourceSets {
         main {
             java.srcDirs += ["sdk/java"]
@@ -38,5 +54,14 @@ dependencies {
     implementation "com.facebook.react:react-android"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2"
     implementation "androidx.core:core-ktx:1.16.0"
+    // Веб-окно: Renderer.WEB и звонок из нативного окна.
     implementation "androidx.webkit:webkit:1.14.0"
+    // Нативное окно чата: Compose с Material 3.
+    implementation platform("androidx.compose:compose-bom:2025.08.00")
+    implementation "androidx.compose.ui:ui"
+    implementation "androidx.compose.foundation:foundation"
+    implementation "androidx.compose.material3:material3"
+    implementation "androidx.activity:activity-compose:1.10.1"
+    // Живые события (socket.io поверх WebSocket).
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
 }

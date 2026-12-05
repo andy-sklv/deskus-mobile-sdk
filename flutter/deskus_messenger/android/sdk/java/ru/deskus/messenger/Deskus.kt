@@ -20,6 +20,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.Closeable
+
+/** Слушатель числа непрочитанных — для Java и тех, кто не пишет на Flow. */
+fun interface DeskusUnreadListener {
+    fun onUnreadChanged(count: Int)
+}
 
 /**
  * Чат поддержки Дескуса в приложении.
@@ -41,7 +47,11 @@ import kotlinx.coroutines.launch
  *
  * Без [login] пользователь пишет анонимно, как посетитель сайта. Пуши — через
  * [setPushToken] и [showPush] (из FirebaseMessagingService), нажатие на пуш —
- * [handleIntent]; число непрочитанных — [unread].
+ * [handleIntent] / [handlePush]; число непрочитанных — [unread].
+ *
+ * Окно чата — нативное (Compose): вид и разделы — из кабинета, а то, что задано
+ * в [DeskusAppearance] из кода, главнее. Прежнее веб-окно — `renderer = Renderer.WEB`.
+ * Своё окно поверх данных — [chat].
  */
 object Deskus {
     /** Канал уведомлений об ответах поддержки — его же указывает сервер в пуше FCM. */
@@ -52,21 +62,64 @@ object Deskus {
     @Volatile internal var client: DeskusClient? = null
         private set
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val unreadState = MutableStateFlow(0)
+
+    /** Вид из кода: configure и setAppearance. */
+    internal val codeAppearance = MutableStateFlow<DeskusAppearance?>(null)
+
+    /** Вид, заданный в present, — для этого окна, до следующего present или setAppearance. */
+    internal val windowAppearance = MutableStateFlow<DeskusAppearance?>(null)
+
+    @Volatile internal var defaultRenderer: Renderer = Renderer.NATIVE
+        private set
 
     /** Сколько ответов поддержки пользователь ещё не прочитал. */
     @JvmStatic
     val unread: StateFlow<Int> = unreadState.asStateFlow()
 
-    /** Ключ приложения (dma_…) и адрес кабинета. Звать до остальных методов. */
+    /** Данные чата для своего окна: разговоры, сообщения, вложения, база знаний, события. */
+    @JvmStatic
+    val chat: DeskusChat = DeskusChat()
+
+    /**
+     * Ключ приложения (dma_…) и адрес кабинета. Звать до остальных методов.
+     * appearance — вид окна из кода (главнее настроек кабинета); renderer —
+     * каким окном открывать чат: нативным (по умолчанию) или прежним веб-окном.
+     */
     @JvmStatic
     @JvmOverloads
-    fun configure(context: Context, appKey: String, host: String = "https://app.deskus.ru") {
+    fun configure(
+        context: Context,
+        appKey: String,
+        host: String = "https://app.deskus.ru",
+        appearance: DeskusAppearance? = null,
+        renderer: Renderer = Renderer.NATIVE,
+    ) {
         val app = context.applicationContext
         client = DeskusClient(app, appKey.trim().lowercase(), host.trimEnd('/'), DeskusStorage(app))
+        chat.forget()
+        // Без appearance — что задано раньше (setAppearance до configure) остаётся.
+        if (appearance != null) codeAppearance.value = appearance.normalized()
+        windowAppearance.value = null
+        defaultRenderer = renderer
         createChannel(app)
     }
+
+    /**
+     * Сменить вид окна на лету — открытое окно перекрашивается сразу (например,
+     * приложение сменило тему). null — снова как в кабинете.
+     */
+    @JvmStatic
+    fun setAppearance(appearance: DeskusAppearance?) {
+        codeAppearance.value = appearance?.normalized()
+        windowAppearance.value = null
+    }
+
+    /** Вид из кода, который сейчас действует (configure / present / setAppearance). */
+    @JvmStatic
+    val appearance: DeskusAppearance?
+        get() = windowAppearance.value?.over(codeAppearance.value) ?: codeAppearance.value
 
     /**
      * Вошёл пользователь приложения. `userToken` — JWT (HS256), который подписал
@@ -76,17 +129,22 @@ object Deskus {
      */
     suspend fun login(userToken: String) {
         (client ?: throw DeskusException.NotConfigured()).login(userToken)
+        chat.forget()
     }
 
     /** Анонимный пользователь — пишет как посетитель сайта. [present] входит так сам. */
     suspend fun loginAnonymous() {
         (client ?: throw DeskusException.NotConfigured()).login(null)
+        chat.forget()
     }
 
     /** Пользователь вышел из приложения: его переписка и пуши больше не на этом телефоне. */
     suspend fun logout() {
         val current = client ?: return
         current.logout()
+        chat.forget()
+        // Контакты и согласие анонимного посетителя в окне — тоже его, забываем.
+        ru.deskus.messenger.ui.WindowMemory.clear()
         // Кука окна чата — сессия вышедшего: убираем из хранилища WebView.
         CookieManager.getInstance().apply {
             setCookie(current.host, "$COOKIE=; Max-Age=0; Path=/")
@@ -99,16 +157,27 @@ object Deskus {
 
     /**
      * Открыть чат поддержки поверх текущего экрана. `ticket` — номер обращения
-     * (`T-1042`): окно откроется сразу на этом разговоре.
+     * (`T-1042`): окно откроется сразу на этом разговоре. appearance — вид этого
+     * окна поверх заданного в configure; renderer — нативное или веб-окно
+     * (по умолчанию — как в configure).
      */
     @JvmStatic
     @JvmOverloads
-    fun present(context: Context, ticket: String? = null) {
+    fun present(context: Context, ticket: String? = null, appearance: DeskusAppearance? = null, renderer: Renderer? = null) {
         if (client == null) throw DeskusException.NotConfigured()
-        val intent = Intent(context, MessengerActivity::class.java)
-        if (!ticket.isNullOrBlank()) intent.putExtra(MessengerActivity.EXTRA_TICKET, ticket)
+        // Вид этого окна — поверх вида из configure / setAppearance, только для него.
+        windowAppearance.value = appearance?.normalized()
+        val intent = messengerIntent(context, ticket, renderer ?: defaultRenderer)
         if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
+    }
+
+    /** Окно чата нужного вида: нативное или прежнее веб-окно. */
+    internal fun messengerIntent(context: Context, ticket: String?, renderer: Renderer): Intent {
+        val target = if (renderer == Renderer.WEB) MessengerActivity::class.java else NativeMessengerActivity::class.java
+        val intent = Intent(context, target)
+        if (!ticket.isNullOrBlank()) intent.putExtra(MessengerActivity.EXTRA_TICKET, ticket)
+        return intent
     }
 
     // ---------- Пуши ----------
@@ -138,9 +207,8 @@ object Deskus {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
-        val open = Intent(app, MessengerActivity::class.java)
+        val open = messengerIntent(app, data["deskus_ticket"], defaultRenderer)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(MessengerActivity.EXTRA_TICKET, data["deskus_ticket"])
         val request = (data["deskus_ticket"] ?: "chat").hashCode()
         val pending = PendingIntent.getActivity(app, request, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(app, NOTIFICATION_CHANNEL)
@@ -170,6 +238,17 @@ object Deskus {
         return true
     }
 
+    /**
+     * Нажали на пуш Дескуса (данные пуша — как в FCM): открыть чат на разговоре
+     * из пуша. `false` — пуш не наш.
+     */
+    @JvmStatic
+    fun handlePush(context: Context, data: Map<String, String>): Boolean {
+        if (!isDeskusPush(data)) return false
+        present(context, data["deskus_ticket"])
+        return true
+    }
+
     // ---------- Непрочитанное ----------
 
     /** Спросить у сервера число непрочитанных; результат — и в [unread]. */
@@ -178,6 +257,19 @@ object Deskus {
         val value = runCatching { current.unreadCount() }.getOrElse { unreadState.value }
         publishUnread(value)
         return value
+    }
+
+    /** То же, что [refreshUnread], — имя как в SDK для iOS, React Native и Flutter. */
+    suspend fun getUnreadCount(): Int = refreshUnread()
+
+    /**
+     * Слушать число непрочитанных (в главном потоке; сразу приходит текущее).
+     * Перестать — close() у ответа. В Kotlin удобнее [unread].
+     */
+    @JvmStatic
+    fun addUnreadListener(listener: DeskusUnreadListener): Closeable {
+        val job = scope.launch { unread.collect { listener.onUnreadChanged(it) } }
+        return Closeable { job.cancel() }
     }
 
     internal fun publishUnread(value: Int) {

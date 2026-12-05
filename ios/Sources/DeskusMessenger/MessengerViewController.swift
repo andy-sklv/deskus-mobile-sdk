@@ -1,7 +1,8 @@
 import UIKit
 import WebKit
 
-/// Окно чата: виджет компании на весь экран в WKWebView.
+/// Прежнее окно чата: виджет компании на весь экран в WKWebView (`renderer: .web`).
+/// В нативном окне открывается только для звонка (`view: "call"`).
 ///
 /// Виджет говорит со страницей сообщениями `postMessage` (как с сайтом). В
 /// WebView родителя нет, поэтому мост ловит их в самой странице и пересылает
@@ -10,6 +11,7 @@ import WebKit
 final class MessengerViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     private let client: DeskusClient
     private let ticket: String?
+    private let screen: String?
     private var webView: WKWebView!
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let errorLabel = UILabel()
@@ -29,9 +31,10 @@ final class MessengerViewController: UIViewController, WKScriptMessageHandler, W
     })();
     """
 
-    init(client: DeskusClient, ticket: String? = nil) {
+    init(client: DeskusClient, ticket: String? = nil, view: String? = nil) {
         self.client = client
         self.ticket = ticket
+        self.screen = view
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
     }
@@ -107,7 +110,7 @@ final class MessengerViewController: UIViewController, WKScriptMessageHandler, W
         spinner.startAnimating()
         Task { @MainActor in
             do {
-                let request = try await client.messengerRequest(ticket: ticket)
+                let request = try await client.messengerRequest(ticket: ticket, view: screen)
                 webView.load(request)
             } catch {
                 spinner.stopAnimating()

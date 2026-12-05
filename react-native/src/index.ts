@@ -8,14 +8,19 @@ import { NativeEventEmitter, NativeModules, Platform } from "react-native";
  *   await Deskus.login(tokenFromYourServer);   // пользователь вошёл
  *   Deskus.present();                          // кнопка «Чат с поддержкой»
  *   await Deskus.logout();                     // вышел
+ *
+ * Окно чата — нативное (SDK 1.1.0). Вид настраивается в кабинете («Настройки →
+ * Каналы → Мобильные приложения», вкладка «Вид») или из кода — `appearance` в
+ * `configure` / `present` и `setAppearance` на лету; заданное в коде главнее.
  */
 
 type NativeDeskus = {
-  configure(appKey: string, host: string): void;
+  configure(appKey: string, host: string, appearance: DeskusAppearance | null, renderer: DeskusRenderer | null): void;
+  setAppearance(appearance: DeskusAppearance | null): void;
   login(userToken: string): Promise<void>;
   loginAnonymous(): Promise<void>;
   logout(): Promise<void>;
-  present(ticket: string | null): void;
+  present(ticket: string | null, appearance: DeskusAppearance | null): void;
   setPushToken(token: string): void;
   showPush(data: Record<string, string>): Promise<boolean>;
   getUnreadCount(): Promise<number>;
@@ -32,11 +37,44 @@ const Native: NativeDeskus = NativeModules.DeskusMessenger
 
 const UNREAD_EVENT = "DeskusUnread";
 
+/** Вкладки окна «Чат с разделами»; «Сообщения» есть всегда. */
+export type DeskusSection = "home" | "messages" | "help" | "contacts";
+
+/**
+ * Вид окна чата. Заданное здесь главнее настроек кабинета, незаданное берётся
+ * из кабинета. Цвета — `#RRGGBB`; поверхности, рамки и пузыри SDK выводит сам.
+ */
+export type DeskusAppearance = {
+  /** "chat" — «Только чат»: сразу разговор (или список, если их несколько); "sections" — нижние вкладки. */
+  mode?: "chat" | "sections";
+  /** Какие вкладки и в каком порядке (для "sections"). */
+  sections?: DeskusSection[];
+  /** "system" — как в системе, на лету; "light"; "dark". */
+  theme?: "system" | "light" | "dark";
+  colors?: {
+    /** Шапка, свои сообщения и кнопки. */
+    primary?: string;
+    /** Фон и текст светлой темы. */
+    background?: string;
+    text?: string;
+    /** Фон и текст тёмной темы. */
+    darkBackground?: string;
+    darkText?: string;
+  };
+};
+
+/** "native" — нативное окно (по умолчанию); "web" — прежнее окно виджета, как в 1.0. */
+export type DeskusRenderer = "native" | "web";
+
 export type DeskusOptions = {
   /** Ключ приложения из «Настройки → Каналы → Мобильные приложения → Установка». */
   appKey: string;
   /** Адрес кабинета; по умолчанию https://app.deskus.ru. */
   host?: string;
+  /** Вид окна из кода — главнее кабинета. */
+  appearance?: DeskusAppearance | null;
+  /** Какое окно открывать; по умолчанию нативное. */
+  renderer?: DeskusRenderer;
 };
 
 /** Данные пуша: userInfo на iOS или data сообщения FCM на Android. */
@@ -53,7 +91,16 @@ function ticketOf(data: DeskusPushData): string | null {
 
 export const Deskus = {
   configure(options: DeskusOptions) {
-    Native.configure(options.appKey, options.host ?? "https://app.deskus.ru");
+    Native.configure(options.appKey, options.host ?? "https://app.deskus.ru", options.appearance ?? null, options.renderer ?? null);
+  },
+
+  /**
+   * Поменять вид окна на лету — например, в приложении сменили тему: открытое
+   * окно перекрасится сразу. Заменяет прежний вид из кода целиком; `null` —
+   * снова как в кабинете.
+   */
+  setAppearance(appearance: DeskusAppearance | null) {
+    Native.setAppearance(appearance ?? null);
   },
 
   /**
@@ -75,9 +122,12 @@ export const Deskus = {
     return Native.logout();
   },
 
-  /** Открыть чат поддержки. `ticket` — номер обращения (`T-1042`): сразу этот разговор. */
-  present(ticket?: string | null) {
-    Native.present(ticket ?? null);
+  /**
+   * Открыть чат поддержки. `ticket` — номер обращения (`T-1042`): сразу этот
+   * разговор. `appearance` — вид только этого окна, поверх вида из `configure`.
+   */
+  present(ticket?: string | null, appearance?: DeskusAppearance | null) {
+    Native.present(ticket ?? null, appearance ?? null);
   },
 
   /**

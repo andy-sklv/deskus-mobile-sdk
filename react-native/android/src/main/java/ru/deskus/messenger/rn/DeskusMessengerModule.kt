@@ -12,7 +12,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import ru.deskus.messenger.Deskus
+import ru.deskus.messenger.DeskusAppearance
+import ru.deskus.messenger.DeskusJson
+import ru.deskus.messenger.Renderer
 
 /** Мост React Native → SDK Дескуса для Android. JS-сторона — src/index.ts. */
 class DeskusMessengerModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
@@ -22,9 +26,16 @@ class DeskusMessengerModule(private val context: ReactApplicationContext) : Reac
 
     override fun getName() = "DeskusMessenger"
 
+    /** `appearance` — вид окна из кода (главнее кабинета), `renderer` — "native" (по умолчанию) или "web". */
     @ReactMethod
-    fun configure(appKey: String, host: String) {
-        Deskus.configure(context, appKey, host)
+    fun configure(appKey: String, host: String, appearance: ReadableMap?, renderer: String?) {
+        Deskus.configure(context, appKey, host, appearanceOf(appearance), if (renderer == "web") Renderer.WEB else Renderer.NATIVE)
+    }
+
+    /** Вид окна на лету: открытое окно перекрашивается сразу; null — снова как в кабинете. */
+    @ReactMethod
+    fun setAppearance(appearance: ReadableMap?) {
+        Deskus.setAppearance(appearanceOf(appearance))
     }
 
     @ReactMethod
@@ -37,8 +48,8 @@ class DeskusMessengerModule(private val context: ReactApplicationContext) : Reac
     fun logout(promise: Promise) = run(promise) { Deskus.logout() }
 
     @ReactMethod
-    fun present(ticket: String?) {
-        Deskus.present(context.currentActivity ?: context, ticket)
+    fun present(ticket: String?, appearance: ReadableMap?) {
+        Deskus.present(context.currentActivity ?: context, ticket, appearanceOf(appearance))
     }
 
     @ReactMethod
@@ -83,6 +94,10 @@ class DeskusMessengerModule(private val context: ReactApplicationContext) : Reac
         unreadJob?.cancel()
         super.invalidate()
     }
+
+    // Вид из JS ({ mode, sections, theme, colors }) — тот же разбор, что у ответа сервера.
+    private fun appearanceOf(map: ReadableMap?): DeskusAppearance? =
+        map?.let { DeskusJson.appearance(JSONObject(it.toHashMap())) }
 
     private fun run(promise: Promise, block: suspend () -> Unit) {
         scope.launch {

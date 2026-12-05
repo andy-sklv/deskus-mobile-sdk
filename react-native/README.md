@@ -18,9 +18,25 @@ const sub = Deskus.addUnreadListener(setUnread);         // число непр�
 await Deskus.logout();                                   // вышел
 ```
 
+Окно чата — нативное (с версии 1.1.0). Вид настраивается в кабинете («Настройки → Каналы →
+Мобильные приложения», вкладка «Вид») или из кода — заданное в коде главнее:
+
+```ts
+Deskus.configure({ appKey: "dma_…", appearance: { mode: "chat", theme: "system", colors: { primary: "#7A4A2E" } } });
+Deskus.setAppearance({ mode: "chat", theme: "dark", colors: { primary: "#7A4A2E" } }); // null — как в кабинете
+Deskus.present("T-1042", { theme: "light" });            // вид только этого окна
+```
+
+`mode` — `chat` («Только чат») или `sections` (вкладки `home`, `messages`, `help`,
+`contacts` в `sections`); `theme` — `system`, `light`, `dark`; `colors` — `primary`,
+`background`, `text`, `darkBackground`, `darkText` (`#RRGGBB`). Прежнее окно виджета —
+`renderer: "web"` в `configure`.
+
 Токен пользователя подписывает ваш сервер ключом из «Настройки → Каналы → Мобильные
 приложения → Установка» (JWT HS256: `sub`, `exp` ≤ 30 дней, по желанию `email`, `name`, `phone`).
 
 Установка: пакет в зависимости приложения, затем `cd ios && pod install`; Android
-подключается автоматически. Для фото из камеры — `NSCameraUsageDescription` в Info.plist,
+подключается автоматически. Нативное окно на Android — на Compose: плагин компилятора
+Compose пакет подключает сам, той же версии, что Kotlin приложения (`kotlinVersion`
+корневого проекта, иначе 2.1.20). Для фото из камеры — `NSCameraUsageDescription` в Info.plist,
 для звонков из чата — `NSMicrophoneUsageDescription`.

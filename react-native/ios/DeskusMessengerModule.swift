@@ -25,9 +25,27 @@ final class DeskusMessengerModule: RCTEventEmitter {
         observer = nil
     }
 
-    @objc(configure:host:)
-    func configure(_ appKey: String, host: String) {
-        Deskus.configure(appKey: appKey, host: URL(string: host) ?? URL(string: "https://app.deskus.ru")!)
+    /// `appearance` — вид окна из кода (главнее кабинета), `renderer` — "native" (по умолчанию) или "web".
+    @objc(configure:host:appearance:renderer:)
+    func configure(_ appKey: String, host: String, appearance: NSDictionary?, renderer: String?) {
+        Deskus.configure(
+            appKey: appKey,
+            host: URL(string: host) ?? URL(string: "https://app.deskus.ru")!,
+            appearance: Self.appearance(appearance),
+            renderer: renderer == "web" ? .web : .native
+        )
+    }
+
+    /// Вид окна на лету: открытое окно перекрашивается сразу; nil — снова как в кабинете.
+    @objc(setAppearance:)
+    func setAppearance(_ appearance: NSDictionary?) {
+        Deskus.setAppearance(Self.appearance(appearance))
+    }
+
+    /// Вид из JS ({ mode, sections, theme, colors }) — тот же разбор, что у ответа сервера.
+    static func appearance(_ value: NSDictionary?) -> DeskusAppearance? {
+        guard let json = value as? [String: Any] else { return nil }
+        return DeskusAppearance(json: json)
     }
 
     @objc(login:resolver:rejecter:)
@@ -62,9 +80,10 @@ final class DeskusMessengerModule: RCTEventEmitter {
         }
     }
 
-    @objc(present:)
-    func present(_ ticket: String?) {
-        Task { @MainActor in Deskus.present(ticket: ticket) }
+    @objc(present:appearance:)
+    func present(_ ticket: String?, appearance: NSDictionary?) {
+        let look = Self.appearance(appearance)
+        Task { @MainActor in Deskus.present(ticket: ticket, appearance: look) }
     }
 
     /// Токен APNs строкой шестнадцатеричных байтов — как отдают библиотеки пушей React Native.

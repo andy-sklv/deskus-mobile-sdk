@@ -20,14 +20,30 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import ru.deskus.messenger.Deskus
+import ru.deskus.messenger.DeskusAppearance
+import ru.deskus.messenger.DeskusColors
+import ru.deskus.messenger.DeskusMode
+import ru.deskus.messenger.DeskusTheme
+import ru.deskus.messenger.Renderer
 
-/** Главный экран примера: заказы «Зерна» и кнопка «Чат с поддержкой» с числом непрочитанных. */
+/**
+ * Главный экран примера: заказы «Зерна», кнопка «Чат с поддержкой» с числом
+ * непрочитанных и вид окна чата из кода — режим, тема и цвет (Deskus.setAppearance).
+ */
 class MainActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var chat: Button
     private lateinit var account: Button
     private lateinit var status: TextView
+    private lateinit var modeButton: Button
+    private lateinit var themeButton: Button
+    private lateinit var colorButton: Button
     private val brown = Color.rgb(120, 74, 46)
+
+    /** Вид окна из кода; null у поля — как в кабинете. */
+    private var mode: DeskusMode? = null
+    private var theme: DeskusTheme? = null
+    private var brandColor = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +70,41 @@ class MainActivity : Activity() {
             setOnClickListener { Deskus.present(this@MainActivity) }
         }
         column.addView(chat)
+        column.addView(Button(this).apply {
+            text = "Веб-окно, как в 1.0"
+            setOnClickListener { Deskus.present(this@MainActivity, renderer = Renderer.WEB) }
+        })
+        column.addView(header("Вид окна чата"))
+        modeButton = Button(this).apply {
+            setOnClickListener {
+                mode = when (mode) {
+                    null -> DeskusMode.CHAT
+                    DeskusMode.CHAT -> DeskusMode.SECTIONS
+                    DeskusMode.SECTIONS -> null
+                }
+                applyAppearance()
+            }
+        }
+        themeButton = Button(this).apply {
+            setOnClickListener {
+                theme = when (theme) {
+                    null -> DeskusTheme.LIGHT
+                    DeskusTheme.LIGHT -> DeskusTheme.DARK
+                    DeskusTheme.DARK -> DeskusTheme.SYSTEM
+                    DeskusTheme.SYSTEM -> null
+                }
+                applyAppearance()
+            }
+        }
+        colorButton = Button(this).apply {
+            setOnClickListener {
+                brandColor = !brandColor
+                applyAppearance()
+            }
+        }
+        column.addView(modeButton)
+        column.addView(themeButton)
+        column.addView(colorButton)
         column.addView(header("Аккаунт"))
         account = Button(this).apply { setOnClickListener { toggleAccount() } }
         column.addView(account)
@@ -118,7 +169,30 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Вид из кода главнее кабинета; открытое окно перекрашивается сразу. */
+    private fun applyAppearance() {
+        val appearance = DeskusAppearance(
+            mode = mode,
+            theme = theme,
+            colors = if (brandColor) DeskusColors(primary = "#784A2E") else null,
+        )
+        Deskus.setAppearance(if (mode == null && theme == null && !brandColor) null else appearance)
+        render()
+    }
+
     private fun render() {
+        modeButton.text = "Режим: " + when (mode) {
+            null -> "как в кабинете"
+            DeskusMode.CHAT -> "только чат"
+            DeskusMode.SECTIONS -> "чат с разделами"
+        }
+        themeButton.text = "Тема: " + when (theme) {
+            null -> "как в кабинете"
+            DeskusTheme.LIGHT -> "светлая"
+            DeskusTheme.DARK -> "тёмная"
+            DeskusTheme.SYSTEM -> "как в системе"
+        }
+        colorButton.text = if (brandColor) "Цвет: коричневый «Зерна»" else "Цвет: как в кабинете"
         val unread = Deskus.unread.value
         chat.text = if (unread > 0) "Чат с поддержкой · $unread" else "Чат с поддержкой"
         account.text = if (Deskus.isSignedIn) "Выйти" else "Войти как Мария"

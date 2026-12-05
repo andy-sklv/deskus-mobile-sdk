@@ -14,7 +14,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import ru.deskus.messenger.Deskus
+import ru.deskus.messenger.DeskusAppearance
+import ru.deskus.messenger.DeskusJson
+import ru.deskus.messenger.Renderer
 
 /** Мост Flutter → SDK Дескуса для Android. Dart-сторона — lib/deskus_messenger.dart. */
 class DeskusMessengerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware, EventChannel.StreamHandler {
@@ -40,14 +44,25 @@ class DeskusMessengerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "configure" -> {
-                Deskus.configure(context, call.argument<String>("appKey").orEmpty(), call.argument<String>("host") ?: "https://app.deskus.ru")
+                val renderer = if (call.argument<String>("renderer") == "web") Renderer.WEB else Renderer.NATIVE
+                Deskus.configure(
+                    context,
+                    call.argument<String>("appKey").orEmpty(),
+                    call.argument<String>("host") ?: "https://app.deskus.ru",
+                    appearanceOf(call.argument<Map<String, Any?>>("appearance")),
+                    renderer,
+                )
+                result.success(null)
+            }
+            "setAppearance" -> {
+                Deskus.setAppearance(appearanceOf(call.argument<Map<String, Any?>>("appearance")))
                 result.success(null)
             }
             "login" -> launch(result) { Deskus.login(call.argument<String>("userToken").orEmpty()) }
             "loginAnonymous" -> launch(result) { Deskus.loginAnonymous() }
             "logout" -> launch(result) { Deskus.logout() }
             "present" -> {
-                Deskus.present(activity ?: context, call.argument<String>("ticket"))
+                Deskus.present(activity ?: context, call.argument<String>("ticket"), appearanceOf(call.argument<Map<String, Any?>>("appearance")))
                 result.success(null)
             }
             "setPushToken" -> {
@@ -62,6 +77,10 @@ class DeskusMessengerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
             else -> result.notImplemented()
         }
     }
+
+    /** Вид окна из Dart (DeskusAppearance.toMap) — тот же разбор, что у ответа сервера. */
+    private fun appearanceOf(map: Map<String, Any?>?): DeskusAppearance? =
+        map?.let { DeskusJson.appearance(JSONObject(it)) }
 
     private fun launch(result: MethodChannel.Result, block: suspend () -> Unit) {
         scope.launch {

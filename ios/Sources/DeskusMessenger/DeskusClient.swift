@@ -25,6 +25,31 @@ public enum DeskusError: Error, Equatable, CustomStringConvertible {
         case .network(let message): return "Deskus: нет связи с сервером (\(message))"
         }
     }
+
+    /// Текст для пользователя в окне чата.
+    var userMessage: String {
+        switch self {
+        case .network: return "Нет связи с поддержкой. Проверьте интернет."
+        case .rateLimited: return "Слишком много сообщений подряд — подождите немного."
+        case .sessionExpired: return "Сессия чата истекла — откройте чат ещё раз."
+        case .identityRequired: return "Войдите в приложение, чтобы написать в поддержку."
+        case .appUnavailable: return "Чат поддержки сейчас недоступен."
+        case .server(_, let message): return message.isEmpty ? "Что-то пошло не так — попробуйте ещё раз." : message
+        default: return "Что-то пошло не так — попробуйте ещё раз."
+        }
+    }
+}
+
+/// Ответ API виджета с ошибкой: код (`conversation_closed`, `consent_required`, …) и текст для человека.
+struct DeskusAPIFailure: Error, Equatable {
+    let status: Int
+    let code: String
+    let message: String?
+
+    var asDeskusError: DeskusError {
+        if status == 429 || code == "rate_limited" { return .rateLimited }
+        return .server(status: status, message: message ?? code)
+    }
 }
 
 /// Песочница или боевой сервер APNs: сборки из Xcode получают токены песочницы,
@@ -54,8 +79,8 @@ public enum DeskusPushEnvironment: String {
     }
 }
 
-/// Сеть SDK: вход, сессия, токен пушей, непрочитанное. Все запросы — к одному
-/// серверу Дескуса, сессия — в Keychain.
+/// Сеть SDK: вход, сессия, токен пушей, непрочитанное, API виджета. Все запросы —
+/// к одному серверу Дескуса, сессия — в Keychain.
 actor DeskusClient {
     let appKey: String
     let host: URL
@@ -67,7 +92,8 @@ actor DeskusClient {
     /// Вход идёт — второй такой же запрос ждёт первый.
     private var pendingLogin: Task<Void, Error>?
 
-    static let sdkVersion = "1.0.0"
+    static let sdkVersion = "1.1.0"
+    static var sdkHeader: String { "DeskusMessenger/\(sdkVersion) iOS" }
 
     init(appKey: String, host: URL, pushEnvironment: DeskusPushEnvironment, storage: DeskusStorage = DeskusStorage()) {
         self.appKey = appKey
@@ -75,9 +101,10 @@ actor DeskusClient {
         self.pushEnvironment = pushEnvironment
         self.storage = storage
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForRequest = 30
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
+        config.urlCache = nil
         self.session = URLSession(configuration: config)
     }
 
@@ -100,9 +127,12 @@ actor DeskusClient {
         if let token { body["userToken"] = token }
         let json = try await send("POST", "/api/mobile/v1/session", body: body, authorized: false)
         guard let value = json["session"] as? String else { throw DeskusError.server(status: 200, message: "нет сессии в ответе") }
+        let wasSignedIn = storage.sessionUserId != nil
         storage.session = value
         storage.sessionAppKey = appKey
         storage.sessionUserId = token == nil ? nil : "signed-in"
+        // Сменился человек — контакты из формы прежнего не подставляем.
+        if wasSignedIn != (token != nil) { storage.lead = nil }
         userToken = token
         if let unread = json["unread"] as? Int { Deskus.publishUnread(unread) }
         // Токен пушей мог прийти раньше входа — отправим его теперь.
@@ -128,22 +158,28 @@ actor DeskusClient {
             _ = try? await send("POST", "/api/mobile/v1/logout", body: [:], authorized: true, retry: false)
         }
         storage.clearSession()
+        storage.lead = nil
+        storage.consent = nil
         userToken = nil
     }
 
     var isSignedIn: Bool { storage.sessionUserId != nil && storage.sessionAppKey == appKey }
 
-    // MARK: Окно чата
+    // MARK: Окно чата (веб)
 
     /// Запрос, которым WebView открывает окно чата: сервер ставит куку сессии и ведёт на виджет.
     /// `ticket` — номер обращения из пуша: окно откроется сразу на этом разговоре.
-    func messengerRequest(ticket: String? = nil) async throws -> URLRequest {
+    /// `view` — экран, на котором открыть окно (`call` — звонок).
+    func messengerRequest(ticket: String? = nil, view: String? = nil) async throws -> URLRequest {
         let value = try await ensureSession()
         var components = URLComponents(url: host.appendingPathComponent("api/mobile/v1/messenger"), resolvingAgainstBaseURL: false)!
-        if let ticket, !ticket.isEmpty { components.queryItems = [URLQueryItem(name: "ticket", value: ticket)] }
+        var items: [URLQueryItem] = []
+        if let ticket, !ticket.isEmpty { items.append(URLQueryItem(name: "ticket", value: ticket)) }
+        if let view, !view.isEmpty { items.append(URLQueryItem(name: "view", value: view)) }
+        if !items.isEmpty { components.queryItems = items }
         var request = URLRequest(url: components.url!)
         request.setValue("Bearer \(value)", forHTTPHeaderField: "Authorization")
-        request.setValue("DeskusMessenger/\(Self.sdkVersion) iOS", forHTTPHeaderField: "X-Deskus-SDK")
+        request.setValue(Self.sdkHeader, forHTTPHeaderField: "X-Deskus-SDK")
         return request
     }
 
@@ -161,20 +197,85 @@ actor DeskusClient {
         return json["unread"] as? Int ?? 0
     }
 
+    // MARK: API нативного окна
+
+    /// Настройки окна: виджет, вид, палитры, адрес живых событий. `tz` — пояс телефона:
+    /// по нему сервер считает «ответим завтра с 9:00».
+    func config() async throws -> JSON {
+        _ = try await ensureSession()
+        return try await send("GET", "/api/mobile/v1/config", query: [URLQueryItem(name: "tz", value: TimeZone.current.identifier)], body: nil, authorized: true, timeout: 30)
+    }
+
+    /// Разговор по номеру обращения из пуша; nil — не свой или не найден.
+    func conversation(forTicket ticket: String) async throws -> String? {
+        _ = try await ensureSession()
+        let json = try await send("GET", "/api/mobile/v1/conversation", query: [URLQueryItem(name: "ticket", value: ticket)], body: nil, authorized: true)
+        return (json["sessionId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Публичное API виджета (`/api/widgets/{id}/…`) с сессией SDK в заголовке Authorization.
+    /// Ошибки виджета — `DeskusAPIFailure` (с кодом), ошибки сессии и сети — `DeskusError`.
+    func widget(_ method: String, _ widgetId: String, _ path: String, query: [URLQueryItem] = [], body: JSON? = nil, timeout: TimeInterval = 30) async throws -> JSON {
+        _ = try await ensureSession()
+        let full = "/api/widgets/\(widgetId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? widgetId)\(path)"
+        return try await send(method, full, query: query, body: body, authorized: true, widgetErrors: true, timeout: timeout)
+    }
+
+    /// Файл в папку виджета: `multipart/form-data`, поле `file`.
+    func upload(widgetId: String, data: Data, fileName: String, mimeType: String) async throws -> JSON {
+        _ = try await ensureSession()
+        let boundary = "deskus-\(UUID().uuidString)"
+        var body = Data()
+        let safeName = fileName.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".utf8))
+        body.append(Data("Content-Type: \(mimeType)\r\n\r\n".utf8))
+        body.append(data)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let path = "/api/widgets/\(widgetId)/upload"
+        return try await send("POST", path, query: [], rawBody: (body, "multipart/form-data; boundary=\(boundary)"), authorized: true, widgetErrors: true, timeout: 90)
+    }
+
     // MARK: HTTP
 
-    private func send(_ method: String, _ path: String, body: [String: Any]?, authorized: Bool, retry: Bool = true) async throws -> [String: Any] {
-        var request = URLRequest(url: host.appendingPathComponent(String(path.dropFirst())))
+    private func send(
+        _ method: String,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        body: [String: Any]?,
+        authorized: Bool,
+        retry: Bool = true,
+        widgetErrors: Bool = false,
+        timeout: TimeInterval = 30
+    ) async throws -> [String: Any] {
+        let raw = try body.map { (try JSONSerialization.data(withJSONObject: $0), "application/json") }
+        return try await send(method, path, query: query, rawBody: raw, authorized: authorized, retry: retry, widgetErrors: widgetErrors, timeout: timeout)
+    }
+
+    private func send(
+        _ method: String,
+        _ path: String,
+        query: [URLQueryItem],
+        rawBody: (Data, String)?,
+        authorized: Bool,
+        retry: Bool = true,
+        widgetErrors: Bool = false,
+        timeout: TimeInterval = 30
+    ) async throws -> [String: Any] {
+        var components = URLComponents(url: host.appendingPathComponent(String(path.dropFirst())), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { components.queryItems = query }
+        var request = URLRequest(url: components.url!)
         request.httpMethod = method
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(appKey, forHTTPHeaderField: "X-Deskus-App-Key")
-        request.setValue("DeskusMessenger/\(Self.sdkVersion) iOS", forHTTPHeaderField: "X-Deskus-SDK")
+        request.setValue(Self.sdkHeader, forHTTPHeaderField: "X-Deskus-SDK")
         if authorized, let value = storage.session {
             request.setValue("Bearer \(value)", forHTTPHeaderField: "Authorization")
         }
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        if let rawBody {
+            request.setValue(rawBody.1, forHTTPHeaderField: "Content-Type")
+            request.httpBody = rawBody.0
         }
         let data: Data
         let response: URLResponse
@@ -196,14 +297,19 @@ actor DeskusClient {
             storage.session = nil
             if retry, authorized {
                 _ = try await ensureSession()
-                return try await send(method, path, body: body, authorized: authorized, retry: false)
+                return try await send(method, path, query: query, rawBody: rawBody, authorized: authorized, retry: false, widgetErrors: widgetErrors, timeout: timeout)
             }
             throw DeskusError.sessionExpired
         case "app_unavailable": throw DeskusError.appUnavailable
         case "identity_required": throw DeskusError.identityRequired
         case "token_rejected": throw DeskusError.tokenRejected(reason: json["reason"] as? String ?? "")
         case "rate_limited": throw DeskusError.rateLimited
-        default: throw DeskusError.server(status: status, message: message)
+        default:
+            if widgetErrors {
+                throw DeskusAPIFailure(status: status, code: json["error"] as? String ?? "", message: json["message"] as? String)
+            }
+            if status == 429 { throw DeskusError.rateLimited }
+            throw DeskusError.server(status: status, message: message)
         }
     }
 
